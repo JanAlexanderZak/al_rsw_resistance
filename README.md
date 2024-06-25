@@ -1,0 +1,1 @@
+# Experimental and Machine Learning Investigation of Dynamic Resistance in Aluminum Resistance Spot Welding for the Body-in-White
