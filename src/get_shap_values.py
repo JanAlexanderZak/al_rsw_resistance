@@ -31,7 +31,7 @@ def main():
     x_train_df = df_mean.drop("r_p400", axis="columns")
 
     x_train, x_test, y_train, y_test = train_test_split(
-        x_train_df, y_train, train_size=0.5, test_size=0.5,
+        x_train_df, y_train, train_size=0.6, test_size=0.4,
     )
 
     xgb = XGBRegressor(
