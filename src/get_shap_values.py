@@ -1,14 +1,23 @@
+from pathlib import Path
+
 import pandas as pd
 import shap
 
 from matplotlib import pyplot as plt
 from xgboost import XGBRegressor
 from sklearn.model_selection import train_test_split
+from sklearn.metrics import r2_score, root_mean_squared_error, mean_absolute_error
+
+SCRIPT_DIR = Path(__file__).parent
+PLOTS_DIR = SCRIPT_DIR / "plots"
+YLIM = (-4.0, 4.0)
+EFFECT_YLABEL = r"Effect on resistance, $\bf{r}$ $(t=400) \ [\mu \Omega]$"
+RHO_E_LABEL = r"Spec. electr. resistance, $[\Omega$m]"
 
 
-def prepare_data(path: str = "./src/data/data_xgboost.parquet") -> pd.DataFrame:
+def prepare_data(path: Path = SCRIPT_DIR / "data/data_xgboost.parquet") -> pd.DataFrame:
     df = pd.read_parquet(path)
-    
+
     df_mean = df.groupby(
         by=[
             "force_max",
@@ -18,103 +27,87 @@ def prepare_data(path: str = "./src/data/data_xgboost.parquet") -> pd.DataFrame:
             "sheet_1_mat_id",
             "sheet_2_mat_id",
             "cap_thk",
+            "rho_e",
         ],
     ).mean().reset_index()
 
     return df_mean
 
 
+def save_shap_dependence_plot(
+    feature: str,
+    shap_values,
+    x_data: pd.DataFrame,
+    xlabel: str,
+    interaction_index: str,
+    colorbar_label: str,
+    filename: str,
+    x_jitter: float = 0.2,
+):
+    shap.dependence_plot(
+        feature,
+        shap_values,
+        x_data,
+        interaction_index=interaction_index,
+        show=False, alpha=0.4, x_jitter=x_jitter,
+    )
+    fig, ax = plt.gcf(), plt.gca()
+    ax.set_ylim(*YLIM)
+    ax.set_ylabel(EFFECT_YLABEL)
+    ax.set_xlabel(xlabel)
+    fig.axes[-1].set_ylabel(colorbar_label)
+    plt.savefig(PLOTS_DIR / filename, dpi=300)
+    plt.close()
+
+
 def main():
     df_mean = prepare_data()
 
-    y_train = df_mean[["r_p400"]]
-    x_train_df = df_mean.drop("r_p400", axis="columns")
+    y = df_mean["r_p400"]
+    X = df_mean.drop("r_p400", axis="columns")
 
-    x_train, x_test, y_train, y_test = train_test_split(
-        x_train_df, y_train, train_size=0.6, test_size=0.4,
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.2, random_state=42,
     )
 
     xgb = XGBRegressor(
         n_estimators=13,
         max_depth=5,
+        reg_alpha=0.1,
+        reg_lambda=1,
+        gamma=0,
+        max_bin=200,
+        random_state=42,
     )
-    xgb.fit(x_train, y_train)
-    y_pred_xgb = xgb.predict(x_test) 
-    y_test["pred"] = y_pred_xgb
+    xgb.fit(X_train, y_train)
 
-    x_test_shap = x_test
+    y_pred_test = xgb.predict(X_test)
+
+    print(f"--- Test metrics ---")
+    print(f"R²:   {r2_score(y_test, y_pred_test):.4f}")
+    print(f"RMSE: {root_mean_squared_error(y_test, y_pred_test):.4f}")
+    print(f"MAE:  {mean_absolute_error(y_test, y_pred_test):.4f}")
+
     explainer = shap.TreeExplainer(xgb)
-    shap_values = explainer.shap_values(x_test_shap)
+    shap_values = explainer.shap_values(X_test)
 
-    shap.dependence_plot(
-        "sheets_thk",
-        shap_values,
-        x_test_shap,
-        interaction_index="rho_e",
-        show=False, alpha=0.4, x_jitter=1,
-    )
-    fig, ax = plt.gcf(), plt.gca()
-    ax.set_ylim(-4.0, 4.0)
-    ax.set_ylabel(r"Effect on resistance, $\bf{r}$ $(t=400) \ [\mu \Omega]$")
-    ax.set_xlabel("Combined thk. [mm]")
-    fig.axes[-1].set_ylabel(r"Spec. electr. resistance, $[\Omega$m]")
-    plt.savefig(f'src/plots/dependence_plot_sheets_thk.png', dpi=300)
+    plots = [
+        ("sheets_thk", "Combined thk. [mm]", "rho_e", RHO_E_LABEL, "dependence_plot_sheets_thk.png", 1.0),
+        ("force_max", "Max. force [kN]", "rho_e", RHO_E_LABEL, "dependence_plot_force_max.png", 0.2),
+        ("rho_e", RHO_E_LABEL, "sheets_thk", "Combined thk. [mm]", "dependence_plot_rho_e.png", 0.2),
+        ("supplier_type", "Supplier type [-]", "rho_e", RHO_E_LABEL, "dependence_plot_supplier_type.png", 0.2),
+        ("cap_thk", "Cap thickness [mm]", "rho_e", RHO_E_LABEL, "dependence_plot_cap_thk.png", 0.2),
+    ]
 
-    shap.dependence_plot(
-        "force_max",
-        shap_values,
-        x_test_shap,
-        interaction_index="rho_e",
-        show=False, alpha=0.4, x_jitter=0.2,
-    )
-    fig, ax = plt.gcf(), plt.gca()
-    ax.set_ylim(-4.0, 4.0)
-    ax.set_ylabel(r"Effect on resistance, $\bf{r}$ $(t=400) \ [\mu \Omega]$")
-    ax.set_xlabel("Max. force [kN]")
-    fig.axes[-1].set_ylabel(r"Spec. electr. resistance, $[\Omega$m]")
-    plt.savefig(f'src/plots/dependence_plot_force_max.png', dpi=300)
-
-    shap.dependence_plot(
-        "rho_e",
-        shap_values,
-        x_test_shap,
-        interaction_index="sheets_thk",
-        show=False, alpha=0.4, x_jitter=0.2,
-    )
-    fig, ax = plt.gcf(), plt.gca()
-    ax.set_ylabel(r"Effect on resistance, $\bf{r}$ $(t=400) \ [\mu \Omega]$")
-    ax.set_xlabel(r"Spec. electr. resistance, $[\Omega$m]")
-    ax.set_ylim(-4.0, 4.0)
-    fig.axes[-1].set_ylabel('Combined thk. [mm]')
-    plt.savefig(f'src/plots/dependence_plot_rho_e.png', dpi=300)
-
-    shap.dependence_plot(
-        "supplier_type",
-        shap_values,
-        x_test_shap,
-        interaction_index="rho_e",
-        show=False, alpha=0.4, x_jitter=0.2,
-    )
-    fig, ax = plt.gcf(), plt.gca()
-    ax.set_ylabel(r"Effect on resistance, $\bf{r}$ $(t=400) \ [\mu \Omega]$")
-    ax.set_xlabel("Supplier type [-]")
-    ax.set_ylim(-4.0, 4.0)
-    fig.axes[-1].set_ylabel(r"Spec. electr. resistance, $[\Omega$m]")
-    plt.savefig(f'src/plots/dependence_plot_supplier_type.png', dpi=300)
-
-    shap.dependence_plot(
-        "cap_thk",
-        shap_values,
-        x_test_shap,
-        interaction_index="rho_e",
-        show=False, alpha=0.4, x_jitter=0.2,
-    )
-    fig, ax = plt.gcf(), plt.gca()
-    ax.set_ylabel(r"Effect on resistance, $\bf{r}$ $(t=400) \ [\mu \Omega]$")
-    ax.set_xlabel(r"Cap thickness [mm]")
-    ax.set_ylim(-4.0, 4.0)
-    fig.axes[-1].set_ylabel(r"Spec. electr. resistance, $[\Omega$m]")
-    plt.savefig(f'src/plots/dependence_plot_cap_thk.png', dpi=300)
+    for feature, xlabel, interaction, colorbar_label, filename, jitter in plots:
+        save_shap_dependence_plot(
+            feature, shap_values, X_test,
+            xlabel=xlabel,
+            interaction_index=interaction,
+            colorbar_label=colorbar_label,
+            filename=filename,
+            x_jitter=jitter,
+        )
 
 
 if __name__ == "__main__":

@@ -1,9 +1,15 @@
+from pathlib import Path
+
 import pandas as pd
 import datetime as dt
 
 from matplotlib import pyplot as plt
 from pysr import PySRRegressor
 from sklearn.preprocessing import StandardScaler
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import r2_score, root_mean_squared_error, mean_absolute_error
+
+SCRIPT_DIR = Path(__file__).parent
 
 
 def main():
@@ -43,50 +49,68 @@ def main():
             "square": 2,
             "cube": 2,
             "tanh": 2,
-            "tan": 2,
             "exp": 2,
             "log": 2,
             "sqrt": 2,
         },
         model_selection="best",
         loss="loss(x, y) = (x - y)^2",
-        equation_file=f"./src/data/experiments/sr_{timestamp}_experiments.csv",
+        equation_file=str(SCRIPT_DIR / f"data/experiments/sr_{timestamp}_experiments.csv"),
         update=True,
+        random_state=42,
         extra_sympy_mappings={
-            "inv": lambda x: 1 / x,
-            "sub": lambda x, y : x - y,
-            "div": lambda x, y : x/y,
-            "mul": lambda x, y : x*y,
-            "add": lambda x, y : x + y,
             "neg": lambda x    : -x,
-            "pow": lambda x, y : x**y,
             "sqrt": lambda x: x**0.5,
             "square": lambda x: x**2,
             "cube": lambda x: x**3,
         },
     )
 
-    # * Time series data
-    df = pd.read_parquet("./src/data/data_pysr.parquet")
-    y_train = df[["r_400"]]
-    x_train_df = df.drop("r_400", axis="columns")
+    df = pd.read_parquet(SCRIPT_DIR / "data/data_pysr.parquet")
+    y = df["r_400"]
+    X = df.drop("r_400", axis="columns")
+
+    # * Train/test split
+    X_train_raw, X_test_raw, y_train_raw, y_test_raw = train_test_split(
+        X, y, test_size=0.4, random_state=42,
+    )
 
     # * Scaling
-    scaler = StandardScaler()
-    x_train_scaled = scaler.fit_transform(x_train_df)
-    x_train = pd.DataFrame(data=x_train_scaled, columns=x_train_df.columns)
+    scaler_x = StandardScaler()
+    X_train_scaled = scaler_x.fit_transform(X_train_raw)
+    X_test_scaled = scaler_x.transform(X_test_raw)
 
-    y_train = scaler.fit_transform(y_train)
+    X_train = pd.DataFrame(data=X_train_scaled, columns=X.columns)
+    X_test = pd.DataFrame(data=X_test_scaled, columns=X.columns)
 
-    model.fit(x_train, y_train)
+    scaler_y = StandardScaler()
+    y_train = scaler_y.fit_transform(y_train_raw.values.reshape(-1, 1)).ravel()
+    y_test = scaler_y.transform(y_test_raw.values.reshape(-1, 1)).ravel()
+
+    model.fit(X_train, y_train)
 
     print(model.sympy())
     print(model.latex()[0])
     print(model)
 
-    plt.scatter(y_train[:, 0], model(x_train)[:, 0])
+    # * Evaluation on test set
+    y_pred_train = model.predict(X_train)
+    y_pred_test = model.predict(X_test)
+
+    print(f"\n--- Train metrics ---")
+    print(f"R²:   {r2_score(y_train, y_pred_train):.4f}")
+    print(f"RMSE: {root_mean_squared_error(y_train, y_pred_train):.4f}")
+    print(f"MAE:  {mean_absolute_error(y_train, y_pred_train):.4f}")
+
+    print(f"\n--- Test metrics ---")
+    print(f"R²:   {r2_score(y_test, y_pred_test):.4f}")
+    print(f"RMSE: {root_mean_squared_error(y_test, y_pred_test):.4f}")
+    print(f"MAE:  {mean_absolute_error(y_test, y_pred_test):.4f}")
+
+    plt.scatter(y_test, y_pred_test)
     plt.xlabel("Truth")
     plt.ylabel("Prediction")
+    plt.title("Test Set: Truth vs Prediction")
     plt.show()
 
 
